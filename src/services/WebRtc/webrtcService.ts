@@ -26,6 +26,8 @@ export interface WebRtcVoiceTokenDto {
   sipExtension?: string;
   sipPassword?: string;
   wssUrl?: string;
+  audioBridgeUrl?: string;
+  useWebSocketAudioBridge?: boolean;
   realm?: string;
 }
 

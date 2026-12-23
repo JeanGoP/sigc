@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faPhone, faTimes, faRedo } from "@fortawesome/free-solid-svg-icons";
 import { Call, Device } from "@twilio/voice-sdk";
 import { AsteriskSipDevice, type AsteriskIncomingCall } from "@app/services/WebRtc/Asterisk/AsteriskSipDevice";
+import { resolveStoredAuthSession } from "@app/services/Auth/authStorage";
 import {
   AdvisorInternalState,
   WebRtcCallDto,
@@ -530,12 +531,16 @@ export default function WebRtcDialer({
 
           setSoftphoneStatus("initializing");
 
+          const storedAuth = resolveStoredAuthSession();
           const sipDevice = new AsteriskSipDevice({
             wssUrl: response.data.wssUrl || "wss://mch.lab.nethexa.com/ws",
             domain: response.data.realm || "mch.lab.nethexa.com",
             extension: ext,
             password: response.data.sipPassword || "",
             displayName: response.data.agentId,
+            audioBridgeUrl: response.data.useWebSocketAudioBridge ? response.data.audioBridgeUrl : undefined,
+            authToken: storedAuth.token || undefined,
+            tenantId: storedAuth.tenantId || String(response.data.callSystemTenantId || "") || undefined,
           });
           twilioDeviceRef.current = sipDevice;
 

@@ -9,6 +9,7 @@ import {
   SessionState,
   URI,
 } from "sip.js";
+import { AsteriskWsAudioClient } from "./AsteriskWsAudioClient";
 
 export interface AsteriskSipConfig {
   wssUrl: string;
@@ -17,6 +18,9 @@ export interface AsteriskSipConfig {
   password?: string;
   displayName?: string;
   iceServers?: RTCIceServer[];
+  audioBridgeUrl?: string;
+  authToken?: string;
+  tenantId?: string;
 }
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
@@ -62,6 +66,7 @@ type EventListener = (...args: any[]) => void;
 
 export class AsteriskSipDevice {
   private config: AsteriskSipConfig;
+  private wsAudioClient: AsteriskWsAudioClient | null = null;
   private userAgent: UserAgent | null = null;
   private registerer: Registerer | null = null;
   private currentSession: Session | null = null;
@@ -73,7 +78,38 @@ export class AsteriskSipDevice {
 
   constructor(config: AsteriskSipConfig) {
     this.config = { ...config };
-    this.ensureAudioElement();
+    if (this.config.audioBridgeUrl) {
+      this.wsAudioClient = new AsteriskWsAudioClient(this.config);
+      this.wireWsAudioClientEvents(this.wsAudioClient);
+    } else {
+      this.ensureAudioElement();
+    }
+  }
+
+  private wireWsAudioClientEvents(client: AsteriskWsAudioClient): void {
+    client.on("registered", () => {
+      this.isRegistered = true;
+      this.isPausedByState = false;
+      this.emit("registered");
+    });
+    client.on("unregistered", () => {
+      this.isRegistered = false;
+      this.emit("unregistered");
+    });
+    client.on("paused", () => {
+      this.isRegistered = false;
+      this.isPausedByState = true;
+      this.emit("paused");
+    });
+    client.on("incoming", (incoming: AsteriskIncomingCall) => {
+      this.emit("incoming", incoming);
+    });
+    client.on("outbound_leg_bridged", (session: AsteriskCallSession) => {
+      this.emit("outbound_leg_bridged", session);
+    });
+    client.on("error", (err: any) => {
+      this.emit("error", err);
+    });
   }
 
   public get identity(): string {
@@ -135,6 +171,13 @@ export class AsteriskSipDevice {
   }
 
   public async register(): Promise<void> {
+    if (this.wsAudioClient) {
+      this.isPausedByState = false;
+      await this.wsAudioClient.register();
+      this.isRegistered = this.wsAudioClient.isRegistered;
+      return;
+    }
+
     const domain = this.config.domain || "mch.lab.nethexa.com";
     const extension = this.config.extension || "200";
     const password = this.config.password || "";
@@ -262,6 +305,13 @@ export class AsteriskSipDevice {
   }
 
   public async unregister(): Promise<void> {
+    if (this.wsAudioClient) {
+      await this.wsAudioClient.unregister();
+      this.isRegistered = false;
+      this.isPausedByState = false;
+      return;
+    }
+
     if (this.currentSession) {
       await this.hangupCurrentSession();
     }
@@ -284,14 +334,29 @@ export class AsteriskSipDevice {
   }
 
   public disconnectAll(): void {
+    if (this.wsAudioClient) {
+      this.wsAudioClient.disconnectAll();
+      return;
+    }
     void this.hangupCurrentSession();
   }
 
   public destroy(): void {
+    if (this.wsAudioClient) {
+      this.wsAudioClient.destroy();
+      return;
+    }
     void this.unregister();
   }
 
   public async setQueueAvailability(shouldBeRegistered: boolean): Promise<void> {
+    if (this.wsAudioClient) {
+      await this.wsAudioClient.setQueueAvailability(shouldBeRegistered);
+      this.isRegistered = this.wsAudioClient.isRegistered;
+      this.isPausedByState = this.wsAudioClient.isPausedByState;
+      return;
+    }
+
     if (!shouldBeRegistered) {
       if (this.currentSession) {
         return;
@@ -324,6 +389,11 @@ export class AsteriskSipDevice {
   }
 
   public prepareOutboundAutoAnswer(expectedDestination: string, windowMs = 15000): void {
+    if (this.wsAudioClient) {
+      this.wsAudioClient.prepareOutboundAutoAnswer(expectedDestination, windowMs);
+      return;
+    }
+
     const audio = this.ensureAudioElement();
     if (audio) {
       audio.play().catch(() => {});
@@ -336,6 +406,10 @@ export class AsteriskSipDevice {
   }
 
   public clearOutboundAutoAnswer(): void {
+    if (this.wsAudioClient) {
+      this.wsAudioClient.clearOutboundAutoAnswer();
+      return;
+    }
     this.pendingAutoAnswer = null;
   }
 
@@ -369,6 +443,10 @@ export class AsteriskSipDevice {
   }
 
   public async connect(options: { to?: string; callerId?: string; tenantId?: string; params?: Record<string, string> }): Promise<AsteriskCallSession> {
+    if (this.wsAudioClient) {
+      return await this.wsAudioClient.connect(options);
+    }
+
     if (!this.userAgent || !this.isRegistered) {
       throw new Error("El cliente WebRTC no está conectado o registrado en Asterisk.");
     }
