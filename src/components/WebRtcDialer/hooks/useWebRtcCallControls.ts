@@ -55,6 +55,7 @@ interface UseWebRtcCallControlsOptions {
   incomingCallRef: MutableRefObject<any>;
   isCompanionTab: boolean;
   isMuted: boolean;
+  lastErrorRef?: MutableRefObject<WebRtcUiError | null>;
   notifyCallEnded: (call: WebRtcCallDto | null) => void;
   notifyCallStarted: (call: WebRtcCallDto) => void;
   notifyCallStatusChanged: (call: WebRtcCallDto | null | undefined) => void;
@@ -75,6 +76,7 @@ interface UseWebRtcCallControlsOptions {
     "disabled" | "initializing" | "registered" | "error"
   >;
   telephonyProvider?: string;
+  telephonyProviderRef?: MutableRefObject<string>;
   sipExtension?: string;
   syncAdvisorInternalState: (
     nextState: AdvisorInternalState,
@@ -159,6 +161,7 @@ export function useWebRtcCallControls({
   incomingCallRef,
   isCompanionTab,
   isMuted,
+  lastErrorRef,
   notifyCallEnded,
   notifyCallStarted,
   notifyCallStatusChanged,
@@ -179,6 +182,7 @@ export function useWebRtcCallControls({
   syncAdvisorInternalState,
   syncPresenceAvailability,
   telephonyProvider,
+  telephonyProviderRef,
   sipExtension,
   twilioCallRef,
   twilioDeviceRef,
@@ -206,17 +210,20 @@ export function useWebRtcCallControls({
       let callSystemTenantId = callSystemTenantIdRef.current;
       let currentConnectionStatus = connectionStatusRef.current;
       let currentSoftphoneStatus = softphoneStatusRef.current;
-      const isAsterisk = telephonyProvider === "Asterisk";
+      let isAsterisk = (telephonyProviderRef?.current ?? telephonyProvider) === "Asterisk";
       const hasReadySoftphone = Boolean(
         softphoneEnabled
         && activeDevice
         && currentSoftphoneStatus === "registered"
         && (isAsterisk || callSystemTenantId)
       );
+      // En modo Asterisk las llamadas salientes van por ARI (AgentFirst + grabación de puente)
+      // y el SIP.js del navegador auto-acepta la pata del agente.
       let useSoftphonePath = Boolean(
         softphoneEnabled
+        && !isAsterisk
         && activeDevice
-        && (isAsterisk || callSystemTenantId)
+        && callSystemTenantId
       );
       const shouldEnsureSoftphoneReady = softphoneEnabled && !hasReadySoftphone;
 
@@ -233,14 +240,19 @@ export function useWebRtcCallControls({
 
         const connected = await connectAgent();
         if (!connected) {
+          const connectError = lastErrorRef?.current ?? undefined;
           logWebRtcWarn("call_auto_connect_failed", {
             source,
             context: contextSnapshot,
             shouldEnsureSoftphoneReady,
+            code: connectError?.code ?? null,
           });
           return {
             ok: false,
-            message: "No fue posible conectar el softphone para iniciar la llamada.",
+            message:
+              connectError?.message ||
+              "No fue posible conectar el softphone para iniciar la llamada.",
+            error: connectError,
           };
         }
 
@@ -248,11 +260,33 @@ export function useWebRtcCallControls({
         callSystemTenantId = callSystemTenantIdRef.current;
         currentConnectionStatus = connectionStatusRef.current;
         currentSoftphoneStatus = softphoneStatusRef.current;
+        isAsterisk = (telephonyProviderRef?.current ?? telephonyProvider) === "Asterisk";
         useSoftphonePath = Boolean(
           softphoneEnabled
+          && !isAsterisk
           && activeDevice
-          && (isAsterisk || callSystemTenantId)
+          && callSystemTenantId
         );
+      }
+
+      if (isAsterisk && activeDevice && typeof activeDevice.setQueueAvailability === "function") {
+        try {
+          await activeDevice.setQueueAvailability(true);
+        } catch (regErr: any) {
+          const msg =
+            regErr?.message ||
+            "No fue posible reconectar la extensión SIP con la central telefónica.";
+          const error: WebRtcUiError = {
+            message: msg,
+            code: "asterisk_sip_register_failed",
+            type: "Connectivity",
+            statusCode: 503,
+            errors: [],
+          };
+          setLastError(error);
+          onError?.(error);
+          return { ok: false, message: msg, error };
+        }
       }
 
       if (!normalizedToResult.ok) {
@@ -276,13 +310,18 @@ export function useWebRtcCallControls({
         };
       }
 
-      const effectiveFromInput = String(
+      const rawFromInput = String(
         fromOverride != null
           ? fromOverride
           : source === "external"
             ? ""
             : fromNumber
       ).trim();
+      const isShortExtensionLabel =
+        isAsterisk &&
+        (rawFromInput.toLowerCase().startsWith("ext") ||
+          (rawFromInput !== "" && rawFromInput.replace(/\D/g, "").length < 7));
+      const effectiveFromInput = isShortExtensionLabel ? "" : rawFromInput;
       const normalizedFromResult: PhoneNormalizationResult = !effectiveFromInput
         ? { ok: true, value: "" }
         : normalizePhoneByCountry(
@@ -635,6 +674,10 @@ export function useWebRtcCallControls({
         payload.from = normalizedFrom;
       }
 
+      if (isAsterisk && activeDevice && typeof activeDevice.prepareOutboundAutoAnswer === "function") {
+        activeDevice.prepareOutboundAutoAnswer(normalizedTo);
+      }
+
       const response = await createCall(payload);
       if (response?.success && response.data) {
         const call = response.data;
@@ -677,6 +720,10 @@ export function useWebRtcCallControls({
         return {
           ok: true,
         };
+      }
+
+      if (isAsterisk && activeDevice && typeof activeDevice.clearOutboundAutoAnswer === "function") {
+        activeDevice.clearOutboundAutoAnswer();
       }
 
       const error = buildWebRtcUiError(
@@ -737,8 +784,22 @@ export function useWebRtcCallControls({
       return;
     }
 
+    const isAsterisk = telephonyProvider === "Asterisk";
+    const isAsteriskAriOutbound =
+      isAsterisk &&
+      Boolean(activeCall?.callSid) &&
+      activeCall?.direction !== "inbound-client";
+
     const browserCall = twilioCallRef.current;
-    if (softphoneEnabled && browserCall) {
+    if (isAsteriskAriOutbound && browserCall) {
+      try {
+        browserCall.disconnect();
+      } catch {
+        // Ignore local SIP leg hangup error; backend ARI hangup below will clean up both legs
+      }
+      twilioCallRef.current = null;
+      twilioDeviceRef.current?.clearOutboundAutoAnswer?.();
+    } else if (softphoneEnabled && browserCall) {
       logWebRtcInfo("call_hangup_start", {
         mode: "softphone",
         callSid: browserCall.parameters?.CallSid ?? activeCall?.callSid ?? null,
@@ -888,9 +949,12 @@ export function useWebRtcCallControls({
     setConnectionStatus,
     setLastError,
     softphoneEnabled,
+    sipExtension,
     syncAdvisorInternalState,
     syncPresenceAvailability,
+    telephonyProvider,
     twilioCallRef,
+    twilioDeviceRef,
   ]);
 
   const handleAcceptIncoming = useCallback(() => {
@@ -915,6 +979,17 @@ export function useWebRtcCallControls({
           })
           .catch((err: any) => {
             console.warn("[useWebRtcCallControls] Error en accept promise:", err);
+            const uiError = toWebRtcUiErrorFromTwilio(
+              err?.message || "No fue posible aceptar la llamada entrante.",
+              err
+            );
+            setConnectionStatus("connected");
+            setLastError(uiError);
+            onError?.(uiError);
+            try {
+              incomingBrowserCall.reject?.();
+            } catch {}
+            incomingCallRef.current = null;
           });
       }
       setConnectionStatus("dialing");

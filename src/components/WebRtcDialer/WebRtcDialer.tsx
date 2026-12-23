@@ -47,6 +47,7 @@ import {
   type GlobalWebRtcIncomingCallSnapshot,
   type PresenceAvailability,
 } from "@app/services/WebRtc/runtimeContracts";
+import { isInboundCallDirection } from "@app/services/WebRtc/softphoneWidgetHelpers";
 import { useWebRtcCallControls } from "./hooks/useWebRtcCallControls";
 import { useWebRtcPresenceSync } from "./hooks/useWebRtcPresenceSync";
 import { useWebRtcRuntimeBridge } from "./hooks/useWebRtcRuntimeBridge";
@@ -162,6 +163,8 @@ export default function WebRtcDialer({
   const softphoneStatusRef = useRef<"disabled" | "initializing" | "registered" | "error">(
     SoftphoneEnabled ? "initializing" : "disabled"
   );
+  const telephonyProviderRef = useRef<string>("Twilio");
+  const lastErrorRef = useRef<WebRtcUiError | null>(null);
   const twilioDeviceRef = useRef<any>(null);
   const twilioCallRef = useRef<any>(null);
   const incomingCallRef = useRef<any>(null);
@@ -191,6 +194,14 @@ export default function WebRtcDialer({
   useEffect(() => {
     softphoneStatusRef.current = softphoneStatus;
   }, [softphoneStatus]);
+
+  useEffect(() => {
+    telephonyProviderRef.current = telephonyProvider;
+  }, [telephonyProvider]);
+
+  useEffect(() => {
+    lastErrorRef.current = lastError;
+  }, [lastError]);
 
   const contextSnapshot = useMemo(
     () => buildWebRtcContextSnapshot(context),
@@ -463,13 +474,43 @@ export default function WebRtcDialer({
 
         const isAsterisk = response.data.provider === "Asterisk";
         if (isAsterisk) {
+          telephonyProviderRef.current = "Asterisk";
           setTelephonyProvider("Asterisk");
-          const ext = response.data.sipExtension || "200";
+          const ext = (response.data.sipExtension ?? "").trim();
           setSipExtension(ext);
-          setFromNumber((prev) => prev || `Ext. ${ext}`);
+
+          if (!ext) {
+            const unassignedError: WebRtcUiError = {
+              message:
+                "Tu usuario no tiene una extensión telefónica asignada. Solicita al administrador la asignación de tu extensión.",
+              code: "asterisk_extension_unassigned",
+              type: "Configuration",
+              statusCode: 422,
+              errors: ["code=asterisk_extension_unassigned"],
+            };
+            lastErrorRef.current = unassignedError;
+            setSoftphoneStatus("error");
+            setConnectionStatus("error");
+            setLastError(unassignedError);
+            onError?.(unassignedError);
+            logWebRtcError("agent_connect_asterisk_extension_unassigned", unassignedError, {
+              context: contextSnapshot,
+              agentId: response.data.agentId,
+            });
+            return false;
+          }
+
+          const shouldBeRegisteredInQueue =
+            advisorInternalState === "disponible" ||
+            advisorInternalState === "ocupado_llamada";
 
           const existingDevice = twilioDeviceRef.current;
-          if (existingDevice && existingDevice instanceof AsteriskSipDevice && existingDevice.isRegistered) {
+          if (
+            existingDevice &&
+            existingDevice instanceof AsteriskSipDevice &&
+            (existingDevice.isRegistered || existingDevice.isPausedByState)
+          ) {
+            await existingDevice.setQueueAvailability(shouldBeRegisteredInQueue);
             setSoftphoneStatus("registered");
             setConnectionStatus("connected");
             setLastError(null);
@@ -478,6 +519,13 @@ export default function WebRtcDialer({
             );
             await syncAdvisorInternalState(advisorInternalState, "asterisk_ready", null, "asterisk_connect");
             return true;
+          }
+
+          if (existingDevice && typeof existingDevice.destroy === "function") {
+            try {
+              existingDevice.destroy();
+            } catch {}
+            twilioDeviceRef.current = null;
           }
 
           setSoftphoneStatus("initializing");
@@ -503,13 +551,27 @@ export default function WebRtcDialer({
           });
 
           sipDevice.on("unregistered", () => {
-            if (SoftphoneEnabled) {
+            if (SoftphoneEnabled && !sipDevice.isPausedByState) {
               setSoftphoneStatus("initializing");
             }
           });
 
+          sipDevice.on("outbound_leg_bridged", (bridgedSession: any) => {
+            twilioCallRef.current = bridgedSession;
+            setIsMuted(false);
+            logWebRtcInfo("asterisk_outbound_leg_auto_answered", {
+              context: contextSnapshot,
+              extension: ext,
+            });
+            bridgedSession?.on?.("disconnect", () => {
+              if (twilioCallRef.current === bridgedSession) {
+                twilioCallRef.current = null;
+              }
+            });
+          });
+
           sipDevice.on("incoming", (incomingAsteriskCall: AsteriskIncomingCall) => {
-            if (incomingCallRef.current) {
+            if (incomingCallRef.current || twilioCallRef.current) {
               try {
                 incomingAsteriskCall.reject();
               } catch {}
@@ -659,6 +721,9 @@ export default function WebRtcDialer({
 
           try {
             await sipDevice.register();
+            if (!shouldBeRegisteredInQueue) {
+              await sipDevice.setQueueAvailability(false);
+            }
             setSoftphoneStatus("registered");
             setConnectionStatus("connected");
             setLastError(null);
@@ -1072,6 +1137,7 @@ export default function WebRtcDialer({
         : responseError;
       setConnectionStatus("error");
       setSoftphoneStatus(SoftphoneEnabled ? "error" : "disabled");
+      lastErrorRef.current = error;
       setLastError(error);
       onError?.(error);
       logWebRtcError("agent_connect", error, { context: contextSnapshot });
@@ -1139,6 +1205,33 @@ export default function WebRtcDialer({
     })();
   }, [connectAgent, isCompanionTab, softphoneStatus]);
 
+  useEffect(() => {
+    if (!SoftphoneEnabled || isCompanionTab || telephonyProvider !== "Asterisk") {
+      return;
+    }
+
+    const activeDevice = twilioDeviceRef.current;
+    if (!(activeDevice instanceof AsteriskSipDevice)) {
+      return;
+    }
+
+    const shouldBeRegisteredInQueue =
+      advisorInternalState === "disponible" ||
+      advisorInternalState === "ocupado_llamada";
+
+    if (!shouldBeRegisteredInQueue && !hasActiveCall && !incomingCall) {
+      void activeDevice.setQueueAvailability(false);
+    } else if (shouldBeRegisteredInQueue && activeDevice.isPausedByState) {
+      void activeDevice.setQueueAvailability(true);
+    }
+  }, [
+    advisorInternalState,
+    hasActiveCall,
+    incomingCall,
+    isCompanionTab,
+    telephonyProvider,
+  ]);
+
   const {
     callControlHandler,
     dial,
@@ -1163,6 +1256,7 @@ export default function WebRtcDialer({
     incomingCallRef,
     isCompanionTab,
     isMuted,
+    lastErrorRef,
     notifyCallEnded,
     notifyCallStarted,
     notifyCallStatusChanged,
@@ -1183,6 +1277,7 @@ export default function WebRtcDialer({
     syncAdvisorInternalState,
     syncPresenceAvailability,
     telephonyProvider,
+    telephonyProviderRef,
     sipExtension,
     twilioCallRef,
     twilioDeviceRef,
@@ -1213,6 +1308,7 @@ export default function WebRtcDialer({
       telephonyProvider !== "Asterisk" ||
       !activeCall ||
       isEndedCallStatus(activeCall.status) ||
+      isInboundCallDirection(activeCall.direction) ||
       isCompanionTab
     ) {
       return;
@@ -1278,6 +1374,7 @@ export default function WebRtcDialer({
     return () => window.clearInterval(interval);
   }, [
     activeCall?.callSid,
+    activeCall?.direction,
     activeCall?.id,
     activeCall?.status,
     connectionStatus,
@@ -1380,8 +1477,8 @@ export default function WebRtcDialer({
               Llamadas WebRTC
             </h6>
             {telephonyProvider === "Asterisk" && (
-              <Badge variant="info" className="ml-2">
-                Asterisk Ext. {sipExtension || "100"}
+              <Badge variant={sipExtension ? "info" : "warning"} className="ml-2">
+                {sipExtension ? `Asterisk Ext. ${sipExtension}` : "Sin extensión"}
               </Badge>
             )}
           </div>

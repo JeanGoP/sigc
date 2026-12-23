@@ -92,6 +92,8 @@ export function mapGestionesFacturaResultToSeguimientos(
 ): Seguimiento[] {
   const gestiones = Array.isArray(data?.gestiones) ? data?.gestiones : [];
   const eventos = Array.isArray(data?.eventos) ? data?.eventos : [];
+  const hasLlamadasArray = Array.isArray(data?.llamadas);
+  const llamadas = hasLlamadasArray ? data?.llamadas ?? [] : [];
 
   return gestiones.map((gestion) => {
     const eventosGestion: Evento[] = eventos
@@ -116,6 +118,10 @@ export function mapGestionesFacturaResultToSeguimientos(
         ? gestion.fechaHora
         : gestion.fechaHora.toISOString();
 
+    const llamadasGestion = hasLlamadasArray
+      ? llamadas.filter((llamada) => llamada.idGestion === gestion.id)
+      : undefined;
+
     return {
       id: gestion.id,
       usuario: gestion.usuario.toString(),
@@ -126,6 +132,7 @@ export function mapGestionesFacturaResultToSeguimientos(
       eventos: eventosGestion,
       tipoContacto: gestion.tipoContacto || "",
       grabacion: gestion.idGrabacionLlamada || null,
+      ...(llamadasGestion !== undefined ? { llamadas: llamadasGestion } : {}),
     };
   });
 }

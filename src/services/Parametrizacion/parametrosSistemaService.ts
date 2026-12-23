@@ -12,6 +12,16 @@ export interface TelephonyConfig {
   telephonyEnabled: boolean;
   source: string;
   description?: string | null;
+  asteriskEnabled: boolean;
+  asteriskSource: string;
+  asteriskCallerId: string;
+  callerIdSource: string;
+  globalAsteriskServerEnabled: boolean;
+}
+
+export interface UpdateAsteriskTenantConfigPayload {
+  asteriskEnabled?: boolean;
+  asteriskCallerId?: string;
 }
 
 export function useParametrosSistemaService() {
@@ -34,6 +44,17 @@ export function useParametrosSistemaService() {
         url: "/parametros-sistema/telefonia",
         method: "PUT",
         data: { enabled },
+      });
+    },
+    [request]
+  );
+
+  const updateAsteriskTelefoniaConfig = useCallback(
+    (payload: UpdateAsteriskTenantConfigPayload) => {
+      return request({
+        url: "/parametros-sistema/telefonia/asterisk",
+        method: "PUT",
+        data: payload,
       });
     },
     [request]
@@ -62,6 +83,7 @@ export function useParametrosSistemaService() {
     error,
     getTelefoniaConfig,
     setTelefoniaConfig,
+    updateAsteriskTelefoniaConfig,
     getParametros,
     updateParametro,
   };

@@ -304,6 +304,8 @@ export const ConsultaCartera: React.FC = () => {
       selectedFactura={selectedFactura}
       selectedCuenta={selectedCuenta}
       montoEventoSugerido={montoEventoSugerido}
+      activeGestionSession={activeGestionSession}
+      gestionOperativaActiva={gestionOperativaActiva}
     />
   );
 

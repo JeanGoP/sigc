@@ -16,12 +16,14 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCheck,
   faEdit,
+  faExclamationTriangle,
   faHeadset,
   faKey,
   faPhone,
   faSearch,
   faSync,
   faTimes,
+  faTrash,
   faUser,
   faUserTie,
 } from "@fortawesome/free-solid-svg-icons";
@@ -32,7 +34,7 @@ import {
 } from "@app/services/WebRtc/webrtcService";
 
 export default function GestionExtensionesAsterisk() {
-  const { listUserExtensions, assignUserExtension } = useWebRtcService();
+  const { listUserExtensions, assignUserExtension, unassignUserExtension } = useWebRtcService();
   const [extensions, setExtensions] = useState<AsteriskUserExtensionDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
@@ -75,17 +77,23 @@ export default function GestionExtensionesAsterisk() {
 
   const stats = useMemo(() => {
     const total = extensions.length;
-    const assignedSpecific = extensions.filter(
-      (e) => e.extension && e.extension !== "200"
+    const assignedSpecific = extensions.filter((e) =>
+      e.isAssigned !== undefined
+        ? e.isAssigned
+        : Boolean(e.extension && e.extension !== "200")
     ).length;
-    const default200 = total - assignedSpecific;
-    return { total, assignedSpecific, default200 };
+    const unassigned = total - assignedSpecific;
+    return { total, assignedSpecific, unassigned };
   }, [extensions]);
 
   const handleOpenEdit = (user: AsteriskUserExtensionDto) => {
+    const hasAssignedExt =
+      user.isAssigned !== undefined
+        ? user.isAssigned
+        : Boolean(user.extension && user.extension !== "200");
     setSelectedUser(user);
-    setNewExtension(user.extension || "");
-    setNewPassword(user.password || "");
+    setNewExtension(hasAssignedExt ? user.extension || "" : "");
+    setNewPassword(hasAssignedExt ? user.password || "" : "");
     setShowModal(true);
   };
 
@@ -95,6 +103,36 @@ export default function GestionExtensionesAsterisk() {
       setSelectedUser(null);
       setNewExtension("");
       setNewPassword("");
+    }
+  };
+
+  const handleUnassign = async () => {
+    if (!selectedUser) return;
+    if (
+      !window.confirm(
+        `¿Deseas liberar la extensión ${selectedUser.extension} de @${selectedUser.username}?`
+      )
+    ) {
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const response = await unassignUserExtension({
+        userId: selectedUser.userId,
+        username: selectedUser.username,
+      });
+      if (response?.success) {
+        toast.success(`Extensión liberada para ${selectedUser.username}`);
+        setShowModal(false);
+        fetchExtensions();
+      } else {
+        toast.error(response?.message || "No fue posible liberar la extensión");
+      }
+    } catch (err: any) {
+      toast.error("Error al liberar extensión: " + (err?.message || "Error de red"));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -165,13 +203,13 @@ export default function GestionExtensionesAsterisk() {
         </Col>
 
         <Col xs={12} sm={4}>
-          <Card className="shadow-sm border-0 bg-secondary text-white h-100">
+          <Card className="shadow-sm border-0 bg-warning text-dark h-100">
             <Card.Body className="d-flex align-items-center justify-content-between p-3">
               <div>
-                <div className="small text-uppercase opacity-75 fw-bold">Extensión 200 (Default)</div>
-                <h3 className="mb-0 fw-bold">{stats.default200}</h3>
+                <div className="small text-uppercase opacity-75 fw-bold">Sin Extensión Asignada</div>
+                <h3 className="mb-0 fw-bold">{stats.unassigned}</h3>
               </div>
-              <FontAwesomeIcon icon={faPhone} size="2x" className="opacity-50" />
+              <FontAwesomeIcon icon={faExclamationTriangle} size="2x" className="opacity-50" />
             </Card.Body>
           </Card>
         </Col>
@@ -259,7 +297,11 @@ export default function GestionExtensionesAsterisk() {
                 </thead>
                 <tbody>
                   {filteredExtensions.map((item) => {
-                    const isCustom = item.extension && item.extension !== "200";
+                    const isAssigned =
+                      item.isAssigned !== undefined
+                        ? item.isAssigned
+                        : Boolean(item.extension && item.extension !== "200");
+                    const hasDevFallback = !isAssigned && Boolean(item.extension);
                     return (
                       <tr key={item.userId}>
                         <td className="text-muted fw-bold">#{item.userId}</td>
@@ -271,15 +313,20 @@ export default function GestionExtensionesAsterisk() {
                         </td>
                         <td>{item.fullName || <span className="text-muted">-</span>}</td>
                         <td>
-                          {isCustom ? (
-                            <Badge variant="success" className="px-2 py-1 fs-6">
-                              <FontAwesomeIcon icon={faPhone} className="me-1 small" />
+                          {isAssigned ? (
+                            <Badge variant="success" className="px-2 py-1">
+                              <FontAwesomeIcon icon={faPhone} className="mr-1 small" />
                               Ext. {item.extension}
                             </Badge>
+                          ) : hasDevFallback ? (
+                            <Badge variant="info" className="px-2 py-1">
+                              <FontAwesomeIcon icon={faPhone} className="mr-1 small" />
+                              Ext. {item.extension} (Dev)
+                            </Badge>
                           ) : (
-                            <Badge variant="secondary" className="px-2 py-1 fs-6 opacity-75">
-                              <FontAwesomeIcon icon={faPhone} className="me-1 small" />
-                              Ext. 200 (Default)
+                            <Badge variant="warning" className="px-2 py-1 text-dark">
+                              <FontAwesomeIcon icon={faExclamationTriangle} className="mr-1 small" />
+                              Sin asignar
                             </Badge>
                           )}
                         </td>
@@ -301,7 +348,7 @@ export default function GestionExtensionesAsterisk() {
                               timeStyle: "short",
                             })
                           ) : (
-                            <span className="text-muted fst-italic">Por defecto</span>
+                            <span className="text-muted fst-italic">Sin registro</span>
                           )}
                         </td>
                         <td className="text-center">
@@ -365,47 +412,65 @@ export default function GestionExtensionesAsterisk() {
                 />
               </InputGroup>
               <Form.Text className="text-muted small">
-                Debe coincidir con el endpoint creado en la PBX Asterisk y asignado a la cola 600.
+                Debe coincidir con el endpoint creado en la PBX Asterisk y asignado a la cola de asesores de esta empresa.
               </Form.Text>
             </Form.Group>
 
             <Form.Group className="mb-3">
-              <Form.Label className="fw-semibold">Contraseña SIP (Opcional)</Form.Label>
+              <Form.Label className="fw-semibold">Contraseña SIP</Form.Label>
               <InputGroup>
                 <InputGroup.Text>
                   <FontAwesomeIcon icon={faKey} />
                 </InputGroup.Text>
                 <Form.Control
                   type="password"
-                  placeholder="Dejar en blanco para usar la clave por defecto"
+                  placeholder="Ingresa la clave de registro SIP entregada por Nethexa"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   disabled={saving}
                 />
               </InputGroup>
               <Form.Text className="text-muted small">
-                Si no se especifica, el sistema usará la contraseña configurada en el servidor.
+                Si editas un usuario que ya tenía extensión y lo dejas vacío, se conservará su clave actual.
               </Form.Text>
             </Form.Group>
           </Modal.Body>
 
-          <Modal.Footer className="bg-light">
-            <Button variant="secondary" onClick={handleCloseModal} disabled={saving}>
-              Cancelar
-            </Button>
-            <Button variant="primary" type="submit" disabled={saving}>
-              {saving ? (
-                <>
-                  <Spinner size="sm" animation="border" className="me-1" />
-                  Guardando...
-                </>
-              ) : (
-                <>
-                  <FontAwesomeIcon icon={faCheck} className="me-1" />
-                  Guardar Extensión
-                </>
-              )}
-            </Button>
+          <Modal.Footer className="bg-light d-flex justify-content-between">
+            <div>
+              {selectedUser &&
+                (selectedUser.isAssigned !== undefined
+                  ? selectedUser.isAssigned
+                  : Boolean(selectedUser.extension && selectedUser.extension !== "200")) && (
+                  <Button
+                    variant="outline-danger"
+                    type="button"
+                    onClick={handleUnassign}
+                    disabled={saving}
+                  >
+                    <FontAwesomeIcon icon={faTrash} className="mr-1" />
+                    Liberar Extensión
+                  </Button>
+                )}
+            </div>
+            <div className="d-flex" style={{ gap: 8 }}>
+              <Button variant="secondary" onClick={handleCloseModal} disabled={saving}>
+                Cancelar
+              </Button>
+              <Button variant="primary" type="submit" disabled={saving}>
+                {saving ? (
+                  <>
+                    <Spinner size="sm" animation="border" className="mr-1" />
+                    Guardando...
+                  </>
+                ) : (
+                  <>
+                    <FontAwesomeIcon icon={faCheck} className="mr-1" />
+                    Guardar Extensión
+                  </>
+                )}
+              </Button>
+            </div>
           </Modal.Footer>
         </Form>
       </Modal>

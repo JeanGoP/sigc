@@ -1,9 +1,14 @@
 import type { ReactElement } from "react";
-import { Button } from "react-bootstrap";
+import { Button, Tooltip } from "react-bootstrap";
 import OverlayTrigger from "react-bootstrap/OverlayTrigger";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faMicrophone } from "@fortawesome/free-solid-svg-icons";
+import { faPhone } from "@fortawesome/free-solid-svg-icons";
 import { IconMap } from "@app/services/IconMap";
+import {
+  formatCallDuration,
+  getCallDirectionLabel,
+  getCallStatusMeta,
+} from "@app/services/WebRtc/callDisplayHelpers";
 import type { Evento, Seguimiento } from "../domain/types";
 import { getEventoCumplidoState } from "../utils/cumplido";
 
@@ -11,7 +16,7 @@ interface SeguimientoCardProps {
   seguimiento: Seguimiento;
   parseEventos: (eventos: string | Evento[]) => Evento[];
   renderTooltip: (evento: Evento, idx?: number) => ReactElement;
-  onAudio: (seguimiento: Seguimiento) => void;
+  onAudio?: (seguimiento: Seguimiento) => void;
   onVerMas: (seguimiento: Seguimiento) => void;
 }
 
@@ -19,9 +24,9 @@ export function SeguimientoCard({
   seguimiento,
   parseEventos,
   renderTooltip,
-  onAudio,
   onVerMas,
 }: SeguimientoCardProps) {
+  const llamadas = Array.isArray(seguimiento.llamadas) ? seguimiento.llamadas : [];
   return (
     <div
       style={{
@@ -126,7 +131,7 @@ export function SeguimientoCard({
           : seguimiento.texto}
       </div>
 
-      <div style={{ display: "flex", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
         <Button
           size="sm"
           variant="primary"
@@ -135,16 +140,68 @@ export function SeguimientoCard({
         >
           Ver más
         </Button>
-        {seguimiento.grabacion && (
-          <Button
-            size="sm"
-            variant="outline-primary"
-            onClick={() => onAudio(seguimiento)}
-            style={{ borderRadius: 6 }}
+
+        {llamadas.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              flexWrap: "wrap",
+              gap: 6,
+            }}
+            title="Llamadas relacionadas (ver detalle en Ver más)"
           >
-            <FontAwesomeIcon icon={faMicrophone} style={{ marginRight: 4 }} />
-            Escuchar
-          </Button>
+            {llamadas.map((llamada, idx) => {
+              const statusMeta = getCallStatusMeta(llamada.status);
+              const iconColor = llamada.hasRecording ? "#2e7d32" : statusMeta.color;
+              const tooltipId = `llamada-tooltip-${seguimiento.id}-${llamada.id || idx}`;
+
+              return (
+                <OverlayTrigger
+                  key={llamada.id || llamada.callSid || idx}
+                  placement="top"
+                  overlay={
+                    <Tooltip id={tooltipId}>
+                      <div>
+                        <strong>
+                          Llamada {idx + 1} ({getCallDirectionLabel(llamada.direction)})
+                        </strong>
+                      </div>
+                      <div>Estado: {statusMeta.label}</div>
+                      <div>Duración: {formatCallDuration(llamada.durationSec)}</div>
+                      {llamada.toNumber && <div>Destino: {llamada.toNumber}</div>}
+                      <div style={{ opacity: 0.9 }}>
+                        {llamada.hasRecording
+                          ? "Con grabación · clic para ver en detalle"
+                          : "Sin grabación · clic para ver detalle"}
+                      </div>
+                    </Tooltip>
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => onVerMas(seguimiento)}
+                    aria-label={`Ver llamada ${idx + 1}`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      width: 28,
+                      height: 28,
+                      borderRadius: "50%",
+                      border: `1px solid ${iconColor}`,
+                      background: llamada.hasRecording ? "rgba(46, 125, 50, 0.08)" : "#f8f9fa",
+                      color: iconColor,
+                      cursor: "pointer",
+                      padding: 0,
+                    }}
+                  >
+                    <FontAwesomeIcon icon={faPhone} size="xs" />
+                  </button>
+                </OverlayTrigger>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

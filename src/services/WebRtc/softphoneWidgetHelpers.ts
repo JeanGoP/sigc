@@ -208,6 +208,10 @@ export function isAdministratorRole(role?: string | null): boolean {
   return String(role ?? "").trim().toLowerCase() === "administrador";
 }
 
+export function canViewSoftphoneStatusButton(role?: string | null): boolean {
+  return Boolean(String(role ?? "").trim());
+}
+
 export function buildSoftphoneCallEventRegistration({
   activeSession,
   call,
@@ -253,6 +257,8 @@ export function buildSoftphoneCallEventRegistration({
         costFinal: call.costFinal ?? null,
         currency: call.currency ?? null,
         recordingSid: call.recordingSid ?? null,
+        fromNumber: call.from ?? null,
+        toNumber: call.to ?? null,
         source: `softphone_widget_outbound_${eventType}`,
       },
     };
@@ -270,6 +276,8 @@ export function buildSoftphoneCallEventRegistration({
     costFinal: call.costFinal ?? null,
     currency: call.currency ?? null,
     recordingSid: call.recordingSid ?? null,
+    fromNumber: call.from ?? null,
+    toNumber: call.to ?? null,
     source: `softphone_widget_inbound_${eventType}`,
   };
 

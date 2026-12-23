@@ -89,6 +89,52 @@ describe("seguimiento domain helpers", () => {
     ]);
   });
 
+  it("maps llamadas asociadas por idGestion cuando vienen en la respuesta", () => {
+    const result = mapGestionesFacturaResultToSeguimientos({
+      gestiones: [
+        {
+          id: 7,
+          numefac: "F001",
+          cliente: "123",
+          cuenta: "C001",
+          usuario: 99,
+          fechaHora: "2026-04-26T14:35:00",
+          descripcion: "Seguimiento con llamadas",
+          tipoContacto: "2",
+          idGrabacionLlamada: "",
+        },
+      ],
+      eventos: [],
+      llamadas: [
+        {
+          id: 100,
+          idGestion: 7,
+          idGestionSession: 50,
+          callSid: "chan-1",
+          direction: "outbound-api",
+          status: "completed",
+          startedAt: "2026-04-26T14:30:00Z",
+          durationSec: 27,
+          hasRecording: true,
+          recordingSid: "rec_gs-1",
+          toNumber: "3218446041",
+        },
+        {
+          id: 101,
+          idGestion: 999,
+          callSid: "chan-2",
+          direction: "outbound-api",
+          status: "no-answer",
+          hasRecording: false,
+        },
+      ],
+    });
+
+    expect(result[0].llamadas).toHaveLength(1);
+    expect(result[0].llamadas?.[0].id).toBe(100);
+    expect(result[0].llamadas?.[0].hasRecording).toBe(true);
+  });
+
   it("builds the draft storage key with the stable contract", () => {
     expect(
       buildSeguimientoDraftStorageKey({

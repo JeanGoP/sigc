@@ -1,4 +1,7 @@
+import type { LlamadaSeguimiento } from "@app/services/GestionFacturaService";
 import type { EventoCumplidoValue } from "../utils/cumplido";
+
+export type { LlamadaSeguimiento };
 
 export interface EventoXmlInput {
   id: number;
@@ -29,6 +32,7 @@ export type Seguimiento = {
   eventos: Evento[];
   tipoContacto?: string | number;
   grabacion: string | null;
+  llamadas?: LlamadaSeguimiento[];
 };
 
 export interface SeguimientoDraftState {

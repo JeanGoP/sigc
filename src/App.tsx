@@ -35,6 +35,7 @@ import UsuariosPage from "@app/modules/parametrizacion/usuarios/UsuariosPage";
 import RolesPermisosPage from "@app/modules/parametrizacion/roles-permisos/RolesPermisosPage";
 import ControlHorariosPage from "@app/modules/parametrizacion/control-horarios/ControlHorariosPage";
 import CodeudoresPage from "@app/modules/parametrizacion/codeudores/CodeudoresPage";
+import HistorialLlamadasPage from "@app/modules/parametrizacion/historial-llamadas/HistorialLlamadasPage";
 import DataCreditoPrefijosPage from "@app/modules/maestros/datacredito-prefijos/DataCreditoPrefijosPage";
 import { ModificacionEventos } from "./pages/ModificacionEventos/ModificacionEventos";
 import Unauthorized from "./pages/Unauthorized";
@@ -164,6 +165,14 @@ const App = () => {
               element={
                 <PermissionRoute permission="codeudores.view">
                   <CodeudoresPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="/parametrizacion/historial-llamadas"
+              element={
+                <PermissionRoute permission="historial_llamadas.view">
+                  <HistorialLlamadasPage />
                 </PermissionRoute>
               }
             />

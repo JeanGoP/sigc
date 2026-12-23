@@ -2,6 +2,7 @@ import {
   UserAgent,
   Registerer,
   RegistererState,
+  TransportState,
   Inviter,
   Invitation,
   Session,
@@ -15,6 +16,20 @@ export interface AsteriskSipConfig {
   extension: string;
   password?: string;
   displayName?: string;
+  iceServers?: RTCIceServer[];
+}
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+];
+
+function normalizePhoneDigits(raw: string): string {
+  const digits = String(raw || "").replace(/[^\d]/g, "");
+  if (digits.startsWith("57") && digits.length === 12) {
+    return digits.substring(2);
+  }
+  return digits;
 }
 
 export interface AsteriskCallSession {
@@ -52,7 +67,9 @@ export class AsteriskSipDevice {
   private currentSession: Session | null = null;
   private remoteAudioElement: HTMLAudioElement | null = null;
   private listeners: Map<string, Set<EventListener>> = new Map();
+  private pendingAutoAnswer: { expectedCallerDigits: string; expiresAtMs: number } | null = null;
   public isRegistered = false;
+  public isPausedByState = false;
 
   constructor(config: AsteriskSipConfig) {
     this.config = { ...config };
@@ -90,7 +107,10 @@ export class AsteriskSipDevice {
     return audio;
   }
 
-  public on(event: "registered" | "unregistered" | "incoming" | "error", listener: EventListener): void {
+  public on(
+    event: "registered" | "unregistered" | "paused" | "incoming" | "outbound_leg_bridged" | "error",
+    listener: EventListener
+  ): void {
     if (!this.listeners.has(event)) {
       this.listeners.set(event, new Set());
     }
@@ -135,16 +155,47 @@ export class AsteriskSipDevice {
       throw new Error(`URI SIP inválido: sip:${extension}@${domain}`);
     }
 
+    const iceServers =
+      this.config.iceServers && this.config.iceServers.length > 0
+        ? this.config.iceServers
+        : DEFAULT_ICE_SERVERS;
+
+    this.isPausedByState = false;
     this.userAgent = new UserAgent({
       uri,
       authorizationUsername: extension,
       authorizationPassword: password,
-      transportOptions: { server: websocket },
+      reconnectionAttempts: 10,
+      reconnectionDelay: 2,
+      transportOptions: {
+        server: websocket,
+        keepAliveInterval: 25,
+      },
+      sessionDescriptionHandlerFactoryOptions: {
+        peerConnectionConfiguration: {
+          iceServers,
+        },
+      },
       delegate: {
         onInvite: (invitation: Invitation) => {
           this.handleIncomingInvitation(invitation);
         },
       },
+    });
+
+    this.userAgent.transport.stateChange.addListener((tState: TransportState) => {
+      if (tState === TransportState.Disconnected) {
+        this.isRegistered = false;
+        if (!this.isPausedByState) {
+          this.emit("unregistered");
+        }
+      } else if (tState === TransportState.Connected) {
+        if (!this.isPausedByState && !this.isRegistered && this.registerer) {
+          void this.sendRegisterAndAwait().catch((err) => {
+            console.warn("[AsteriskSipDevice] Error re-registrando tras reconexión WebSocket:", err);
+          });
+        }
+      }
     });
 
     this.registerer = new Registerer(this.userAgent);
@@ -159,7 +210,55 @@ export class AsteriskSipDevice {
     });
 
     await this.userAgent.start();
-    await this.registerer.register();
+    await this.sendRegisterAndAwait();
+  }
+
+  private async sendRegisterAndAwait(timeoutMs = 10000): Promise<void> {
+    if (!this.userAgent || !this.registerer) {
+      throw new Error("Registerer SIP no inicializado.");
+    }
+    if (!this.userAgent.isConnected()) {
+      await this.userAgent.reconnect();
+    }
+    if (this.isRegistered && this.userAgent.isConnected()) {
+      return;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+
+      const timer = setTimeout(() => {
+        finish(() =>
+          reject(new Error(`Tiempo de espera agotado registrando la extensión ${this.config.extension} en Asterisk.`))
+        );
+      }, timeoutMs);
+
+      this.registerer!
+        .register({
+          requestDelegate: {
+            onAccept: () => {
+              this.isRegistered = true;
+              finish(resolve);
+            },
+            onReject: (response) => {
+              const code = response?.message?.statusCode ?? 0;
+              const reason = response?.message?.reasonPhrase ?? "Rejected";
+              finish(() =>
+                reject(new Error(`Registro SIP rechazado para extensión ${this.config.extension}: ${code} ${reason}`))
+              );
+            },
+          },
+        })
+        .catch((err) => {
+          finish(() => reject(err));
+        });
+    });
   }
 
   public async unregister(): Promise<void> {
@@ -179,7 +278,94 @@ export class AsteriskSipDevice {
     this.userAgent = null;
     this.registerer = null;
     this.isRegistered = false;
+    this.isPausedByState = false;
+    this.pendingAutoAnswer = null;
     this.emit("unregistered");
+  }
+
+  public disconnectAll(): void {
+    void this.hangupCurrentSession();
+  }
+
+  public destroy(): void {
+    void this.unregister();
+  }
+
+  public async setQueueAvailability(shouldBeRegistered: boolean): Promise<void> {
+    if (!shouldBeRegistered) {
+      if (this.currentSession) {
+        return;
+      }
+      this.isPausedByState = true;
+      if (this.registerer && this.isRegistered) {
+        try {
+          await this.registerer.unregister();
+          this.isRegistered = false;
+          this.emit("paused");
+        } catch (e) {
+          console.warn("[AsteriskSipDevice] Error al pausar registro SIP:", e);
+        }
+      }
+      return;
+    }
+
+    this.isPausedByState = false;
+    if (!this.userAgent) {
+      await this.register();
+      return;
+    }
+    if (!this.userAgent.isConnected()) {
+      this.isRegistered = false;
+      await this.userAgent.reconnect();
+    }
+    if (!this.isRegistered && this.registerer) {
+      await this.sendRegisterAndAwait();
+    }
+  }
+
+  public prepareOutboundAutoAnswer(expectedDestination: string, windowMs = 15000): void {
+    const audio = this.ensureAudioElement();
+    if (audio) {
+      audio.play().catch(() => {});
+    }
+    const cleanDigits = normalizePhoneDigits(expectedDestination);
+    this.pendingAutoAnswer = {
+      expectedCallerDigits: cleanDigits,
+      expiresAtMs: Date.now() + windowMs,
+    };
+  }
+
+  public clearOutboundAutoAnswer(): void {
+    this.pendingAutoAnswer = null;
+  }
+
+  private shouldAutoAnswerOutboundLeg(fromNumber: string): boolean {
+    if (!this.pendingAutoAnswer) {
+      return false;
+    }
+    if (Date.now() > this.pendingAutoAnswer.expiresAtMs) {
+      this.pendingAutoAnswer = null;
+      return false;
+    }
+    if (this.currentSession) {
+      return false;
+    }
+
+    const expected = this.pendingAutoAnswer.expectedCallerDigits;
+    const incomingDigits = normalizePhoneDigits(fromNumber);
+    if (!expected || !incomingDigits) {
+      return false;
+    }
+
+    if (expected === incomingDigits) {
+      return true;
+    }
+
+    const suffixLen = Math.min(7, expected.length, incomingDigits.length);
+    return (
+      suffixLen >= 7 &&
+      expected.slice(-suffixLen) === incomingDigits.slice(-suffixLen)
+    );
   }
 
   public async connect(options: { to?: string; callerId?: string; tenantId?: string; params?: Record<string, string> }): Promise<AsteriskCallSession> {
@@ -223,10 +409,42 @@ export class AsteriskSipDevice {
 
   private handleIncomingInvitation(invitation: Invitation): void {
     const fromNumber = invitation.remoteIdentity.uri.user || invitation.remoteIdentity.displayName || "Desconocido";
-    const toNumber = invitation.localIdentity.uri.user || this.config.extension;
+    const rawToUser = invitation.localIdentity.uri.user || "";
+    const toNumber = /^\d+$/.test(rawToUser)
+      ? rawToUser
+      : (this.config.extension || rawToUser);
     const callSid = invitation.request.callId || `sip-in-${Date.now()}`;
 
-    this.currentSession = invitation;
+    if (this.shouldAutoAnswerOutboundLeg(fromNumber)) {
+      this.pendingAutoAnswer = null;
+      this.currentSession = invitation;
+      const bridgedWrapper = this.createSessionWrapper(
+        invitation,
+        "outbound-client",
+        this.config.extension,
+        fromNumber,
+        callSid
+      );
+      this.ensureAudioElement();
+      invitation
+        .accept({
+          sessionDescriptionHandlerOptions: {
+            constraints: { audio: true, video: false },
+          },
+        })
+        .then(() => {
+          this.emit("outbound_leg_bridged", bridgedWrapper);
+        })
+        .catch((err) => {
+          console.error("[AsteriskSipDevice] Error auto-aceptando pata AgentFirst:", err);
+          this.emit("error", err);
+        });
+      return;
+    }
+
+    if (!this.currentSession) {
+      this.currentSession = invitation;
+    }
     const wrapper = this.createSessionWrapper(invitation, "inbound-client", fromNumber, toNumber, callSid);
 
     const incoming: AsteriskIncomingCall = {
@@ -251,6 +469,11 @@ export class AsteriskSipDevice {
         wrapper.mute(isMuted);
       },
       accept: async () => {
+        if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+          throw new Error(
+            "El navegador bloqueó el micrófono (contexto HTTP no seguro). Abre SIGC por HTTPS o localhost."
+          );
+        }
         this.ensureAudioElement();
         await invitation.accept({
           sessionDescriptionHandlerOptions: {
@@ -260,6 +483,7 @@ export class AsteriskSipDevice {
         return wrapper;
       },
       reject: async () => {
+        (wrapper as any).__markRejectedByLocal?.();
         try {
           await invitation.reject();
         } catch {}
@@ -368,6 +592,10 @@ export class AsteriskSipDevice {
     };
 
     let wasEstablished = false;
+    let wasRejectedByLocal = false;
+    (wrapper as any).__markRejectedByLocal = () => {
+      wasRejectedByLocal = true;
+    };
 
     session.stateChange.addListener((state: SessionState) => {
       console.log(`[AsteriskSipDevice] Estado de sesión SIP: ${state}`);
@@ -384,11 +612,11 @@ export class AsteriskSipDevice {
         if (this.currentSession === session) {
           this.currentSession = null;
         }
-        if (!wasEstablished) {
-          emitSession("cancel", wrapper);
-          emitSession("reject", wrapper);
+        if (!wasEstablished && direction === "inbound-client") {
+          emitSession(wasRejectedByLocal ? "reject" : "cancel", wrapper);
+        } else {
+          emitSession("disconnect", wrapper);
         }
-        emitSession("disconnect", wrapper);
       }
     });
 

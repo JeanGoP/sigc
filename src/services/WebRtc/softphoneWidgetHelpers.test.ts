@@ -4,6 +4,7 @@ import {
   buildEndedCallSummary,
   buildSoftphoneCallDisplayState,
   buildSoftphoneCallEventRegistration,
+  canViewSoftphoneStatusButton,
   formatCallDuration,
   formatElapsedClock,
   getCallStatusLabel,
@@ -74,9 +75,13 @@ describe("softphone widget helpers", () => {
     expect(shouldTrackPendingInboundCall("end", "completed")).toBe(true);
   });
 
-  it("recognizes administrator roles", () => {
+  it("recognizes administrator roles and allows softphone status visibility for active roles", () => {
     expect(isAdministratorRole("Administrador")).toBe(true);
     expect(isAdministratorRole("asesor")).toBe(false);
+    expect(canViewSoftphoneStatusButton("Asesor")).toBe(true);
+    expect(canViewSoftphoneStatusButton("Admin")).toBe(true);
+    expect(canViewSoftphoneStatusButton("")).toBe(false);
+    expect(canViewSoftphoneStatusButton(null)).toBe(false);
   });
 
   it("builds outbound call event requests only when an active gestion session exists", () => {
@@ -114,6 +119,8 @@ describe("softphone widget helpers", () => {
         costFinal: null,
         currency: null,
         recordingSid: null,
+        fromNumber: "+573001111111",
+        toNumber: "+573009999999",
         source: "softphone_widget_outbound_status",
       },
     });
@@ -154,6 +161,8 @@ describe("softphone widget helpers", () => {
         costFinal: null,
         currency: null,
         recordingSid: null,
+        fromNumber: "+573001111111",
+        toNumber: "+5711111111",
         source: "softphone_widget_inbound_start",
       },
     });

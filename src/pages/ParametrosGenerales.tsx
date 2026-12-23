@@ -23,15 +23,25 @@ const ParametrosGenerales = () => {
   const [activeTab, setActiveTab] = useState<string>('telefonia');
   const [intMora, setIntMora] = useState('3.00');
 
-  const { getTelefoniaConfig, setTelefoniaConfig, loading } = useParametrosSistemaService();
+  const {
+    getTelefoniaConfig,
+    setTelefoniaConfig,
+    updateAsteriskTelefoniaConfig,
+    loading,
+  } = useParametrosSistemaService();
   const [telephonyConfig, setTelephonyConfig] = useState<TelephonyConfig | null>(null);
   const [updatingTelephony, setUpdatingTelephony] = useState(false);
+  const [asteriskEnabledInput, setAsteriskEnabledInput] = useState(false);
+  const [asteriskCallerIdInput, setAsteriskCallerIdInput] = useState('');
+  const [savingAsteriskConfig, setSavingAsteriskConfig] = useState(false);
 
   const fetchTelephonyConfig = useCallback(async () => {
     try {
       const response = await getTelefoniaConfig();
       if (response?.success && response.data) {
         setTelephonyConfig(response.data);
+        setAsteriskEnabledInput(Boolean(response.data.asteriskEnabled));
+        setAsteriskCallerIdInput(response.data.asteriskCallerId ?? '');
       } else {
         toast.warning(response?.message || 'No se pudo obtener el estado de telefonía');
       }
@@ -58,6 +68,8 @@ const ParametrosGenerales = () => {
       const response = await setTelefoniaConfig(targetState);
       if (response?.success && response.data) {
         setTelephonyConfig(response.data);
+        setAsteriskEnabledInput(Boolean(response.data.asteriskEnabled));
+        setAsteriskCallerIdInput(response.data.asteriskCallerId ?? '');
         toast.success(response.message || 'Estado de telefonía actualizado exitosamente');
       } else {
         toast.error(response?.message || 'No fue posible actualizar el estado de telefonía');
@@ -66,6 +78,36 @@ const ParametrosGenerales = () => {
       toast.error('Error al actualizar telefonía: ' + (err?.message || 'Error desconocido'));
     } finally {
       setUpdatingTelephony(false);
+    }
+  };
+
+  const handleSaveAsteriskConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanDid = asteriskCallerIdInput.replace(/[\s\-()]/g, '').trim();
+    if (cleanDid && !/^\+?\d{7,15}$/.test(cleanDid)) {
+      toast.warn('El número DID saliente debe contener entre 7 y 15 dígitos (ej. 6014321428).');
+      return;
+    }
+
+    setSavingAsteriskConfig(true);
+    try {
+      const response = await updateAsteriskTelefoniaConfig({
+        asteriskEnabled: asteriskEnabledInput,
+        asteriskCallerId: cleanDid,
+      });
+
+      if (response?.success && response.data) {
+        setTelephonyConfig(response.data);
+        setAsteriskEnabledInput(Boolean(response.data.asteriskEnabled));
+        setAsteriskCallerIdInput(response.data.asteriskCallerId ?? '');
+        toast.success(response.message || 'Configuración Asterisk guardada exitosamente.');
+      } else {
+        toast.error(response?.message || 'No fue posible guardar la configuración de Asterisk.');
+      }
+    } catch (err: any) {
+      toast.error('Error al guardar configuración de Asterisk: ' + (err?.message || 'Error desconocido'));
+    } finally {
+      setSavingAsteriskConfig(false);
     }
   };
 
@@ -260,6 +302,100 @@ const ParametrosGenerales = () => {
                       </Col>
                     </Row>
                   )}
+                </Card.Body>
+              </Card>
+
+              <Card className="shadow-sm border-0 mb-4">
+                <Card.Header className="bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center">
+                  <div className="mb-2 mb-sm-0">
+                    <h6 className="mb-0 font-weight-bold">
+                      <FontAwesomeIcon icon={faHeadset} className="text-primary mr-2" />
+                      Línea Telefónica Saliente (Asterisk)
+                    </h6>
+                    <small className="text-muted">
+                      Define si esta empresa opera con Asterisk y el identificador autorizado en la troncal para llamadas salientes.
+                    </small>
+                  </div>
+                  <div>
+                    <Badge
+                      variant={telephonyConfig?.asteriskEnabled ? "success" : "secondary"}
+                      className="px-3 py-2 font-weight-normal"
+                    >
+                      {telephonyConfig?.asteriskEnabled ? "Activo" : "Inactivo"}
+                    </Badge>
+                  </div>
+                </Card.Header>
+
+                <Card.Body className="p-4">
+                  <Form onSubmit={handleSaveAsteriskConfig}>
+                    <Row className="align-items-center">
+                      <Col xs={12} md={4} className="mb-3 mb-md-0">
+                        <Form.Label className="font-weight-bold d-block mb-2">
+                          Telefonía Asterisk
+                        </Form.Label>
+                        <Form.Check
+                          type="switch"
+                          id="switch-asterisk-tenant"
+                          label={asteriskEnabledInput ? "Habilitada para esta empresa" : "Deshabilitada"}
+                          checked={asteriskEnabledInput}
+                          onChange={(e) => setAsteriskEnabledInput(e.target.checked)}
+                          disabled={savingAsteriskConfig}
+                        />
+                      </Col>
+
+                      <Col xs={12} md={5} className="mb-3 mb-md-0">
+                        <Form.Group className="mb-0">
+                          <Form.Label className="font-weight-bold mb-1">
+                            Identificador saliente (Caller ID)
+                          </Form.Label>
+                          <Form.Control
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Ej: 788803288809"
+                            value={asteriskCallerIdInput}
+                            onChange={(e) =>
+                              setAsteriskCallerIdInput(e.target.value.replace(/[^\d+]/g, ""))
+                            }
+                            disabled={savingAsteriskConfig}
+                          />
+                        </Form.Group>
+                      </Col>
+
+                      <Col xs={12} md={3} className="pt-md-4">
+                        <Button
+                          variant="primary"
+                          type="submit"
+                          className="w-100 font-weight-bold"
+                          disabled={savingAsteriskConfig || loading}
+                        >
+                          {savingAsteriskConfig ? (
+                            <>
+                              <Spinner animation="border" size="sm" className="mr-2" />
+                              Guardando...
+                            </>
+                          ) : (
+                            <>
+                              <FontAwesomeIcon icon={faCheckCircle} className="mr-2" />
+                              Guardar
+                            </>
+                          )}
+                        </Button>
+                      </Col>
+                    </Row>
+
+                    {telephonyConfig?.globalAsteriskServerEnabled === false && (
+                      <div className="mt-3 small text-warning">
+                        <FontAwesomeIcon icon={faExclamationTriangle} className="mr-1" />
+                        La conexión con la central Asterisk está desactivada en este servidor.
+                      </div>
+                    )}
+
+                    {asteriskEnabledInput && !asteriskCallerIdInput.trim() && (
+                      <div className="mt-3 small text-info">
+                        Ingresa el número fijo (DID) asignado por el operador antes de habilitar las llamadas.
+                      </div>
+                    )}
+                  </Form>
                 </Card.Body>
               </Card>
             </Col>

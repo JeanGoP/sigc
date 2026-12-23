@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Badge } from "react-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -9,6 +9,7 @@ import {
   faPhoneSlash,
 } from "@fortawesome/free-solid-svg-icons";
 import WebRtcDialer from "@app/components/WebRtcDialer/WebRtcDialer";
+import type { WebRtcUiError } from "@app/services/WebRtc/webrtcLogger";
 import { useWebRtcSoftphoneOwnership } from "@app/hooks/useWebRtcSoftphoneOwnership";
 import type { AdvisorInternalState } from "@app/services/WebRtc/webrtcService";
 import {
@@ -30,8 +31,8 @@ import { useSoftphoneCallEventRegistration } from "./hooks/useSoftphoneCallEvent
 import {
   buildEndedCallSummary,
   buildSoftphoneCallDisplayState,
+  canViewSoftphoneStatusButton,
   formatElapsedClock,
-  isAdministratorRole,
 } from "@app/services/WebRtc/softphoneWidgetHelpers";
 import type { EndedCallSummary } from "@app/services/WebRtc/softphoneWidgetHelpers";
 import { WEBRTC_CALL_SUMMARY_AUTO_HIDE_MS } from "@app/services/WebRtc/runtimeContracts";
@@ -48,7 +49,7 @@ export default function SoftphoneWidget() {
   const { activeSession } = useGestionSessionContext();
   const currentUser = useAppSelector((state) => state.auth.currentUser);
   const isMobile = useAppSelector((state) => state.ui.screenSize) === "xs";
-  const canViewSoftphoneButton = isAdministratorRole(currentUser?.role);
+  const canViewSoftphoneButton = canViewSoftphoneStatusButton(currentUser?.role);
 
   const ownership = useWebRtcSoftphoneOwnership({
     enabled: true,
@@ -159,6 +160,47 @@ export default function SoftphoneWidget() {
       || "No fue posible ejecutar la accion de llamada."
     );
   };
+
+  const notifiedExtensionAlertRef = useRef<string | null>(null);
+  const handleDialerError = useCallback(
+    (error: WebRtcUiError) => {
+      if (!ownership.isOwner) {
+        return;
+      }
+
+      const isUnassignedExtension =
+        error.code === "asterisk_extension_unassigned" ||
+        error.errors?.some((item) =>
+          item.toLowerCase().includes("asterisk_extension_unassigned")
+        );
+
+      if (!isUnassignedExtension) {
+        if (
+          error.message &&
+          (error.message.toLowerCase().includes("micrófono") ||
+            error.message.toLowerCase().includes("aceptar la llamada"))
+        ) {
+          toast.error(error.message, {
+            toastId: "webrtc-incoming-accept-error",
+            autoClose: 7000,
+          });
+        }
+        return;
+      }
+
+      const dedupeKey = `${currentUser?.id ?? "anon"}:${error.message}`;
+      if (notifiedExtensionAlertRef.current === dedupeKey) {
+        return;
+      }
+      notifiedExtensionAlertRef.current = dedupeKey;
+
+      toast.warning(error.message, {
+        toastId: "asterisk-extension-unassigned",
+        autoClose: 8000,
+      });
+    },
+    [currentUser?.id, ownership.isOwner]
+  );
 
   return (
     <>
@@ -354,11 +396,25 @@ export default function SoftphoneWidget() {
             <FontAwesomeIcon icon={faPhone} />
             {/* Badges de estado 'ready/busy' y 'owner': ocultos en móvil (<768px), visibles en tablet/desktop. */}
             <Badge
-              variant={runtimeSnapshot.inProgress ? "danger" : "success"}
+              variant={
+                runtimeSnapshot.softphoneStatus === "error" || runtimeSnapshot.connectionStatus === "error"
+                  ? "danger"
+                  : runtimeSnapshot.inProgress
+                    ? "danger"
+                    : runtimeSnapshot.softphoneStatus === "initializing"
+                      ? "warning"
+                      : "success"
+              }
               className="ml-1 d-none d-md-inline-block"
               style={{ fontSize: "0.62rem", verticalAlign: "middle" }}
             >
-              {runtimeSnapshot.inProgress ? "busy" : "ready"}
+              {runtimeSnapshot.softphoneStatus === "error" || runtimeSnapshot.connectionStatus === "error"
+                ? "error"
+                : runtimeSnapshot.inProgress
+                  ? "busy"
+                  : runtimeSnapshot.softphoneStatus === "initializing"
+                    ? "init"
+                    : "ready"}
             </Badge>
             <Badge
               variant={ownership.isOwner ? "primary" : "secondary"}
@@ -486,6 +542,7 @@ export default function SoftphoneWidget() {
           showAdvisorStateControl={false}
           canStartOutboundCall
           startOutboundBlockedReason={null}
+          onError={handleDialerError}
         />
       </div>
     </>

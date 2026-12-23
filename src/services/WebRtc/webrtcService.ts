@@ -69,6 +69,7 @@ export interface AsteriskUserExtensionDto {
   extension: string;
   password?: string;
   isActive: boolean;
+  isAssigned?: boolean;
   updatedAtUtc?: string | null;
 }
 
@@ -374,6 +375,17 @@ export function useWebRtcService() {
     [extensionAssignApi.request]
   );
 
+  const unassignUserExtension = useCallback(
+    (payload: { userId: number; username: string }): ApiResult<any> => {
+      return extensionAssignApi.request({
+        method: "POST",
+        url: "/webrtc/extensions/unassign",
+        data: payload,
+      });
+    },
+    [extensionAssignApi.request]
+  );
+
   const getRecordingStreamUrl = useCallback(
     (recordingName: string): string => {
       const normalizedBase = baseUrl.replace(/\/+$/, "");
@@ -425,6 +437,7 @@ export function useWebRtcService() {
     setAdvisorInternalState,
     listUserExtensions,
     assignUserExtension,
+    unassignUserExtension,
     getRecordingStreamUrl,
   };
 }

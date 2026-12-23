@@ -225,9 +225,27 @@ export interface EventosGestion {
   fechaCumplimiento: string | null;
 }
 
+export interface LlamadaSeguimiento {
+  id: number;
+  idGestion: number;
+  idGestionSession?: number | null;
+  callSid: string;
+  direction: string;
+  status: string;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  durationSec?: number | null;
+  hasRecording: boolean;
+  recordingSid?: string | null;
+  fromNumber?: string | null;
+  toNumber?: string | null;
+  asesorNombre?: string | null;
+}
+
 export interface GestionesEventosFacturaResulta {
   gestiones: Gestion[];
   eventos: EventosGestion[];
+  llamadas?: LlamadaSeguimiento[];
 }
 
 // Hook service

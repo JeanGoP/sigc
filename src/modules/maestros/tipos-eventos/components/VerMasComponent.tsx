@@ -1,7 +1,7 @@
 import React from "react";
 import { Modal, Button, ListGroup, Container, Row, Col } from "react-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faTimes, faCheck, faTrash } from "@fortawesome/free-solid-svg-icons";
+import { faTimes, faCheck, faTrash, faVolumeUp, faLock } from "@fortawesome/free-solid-svg-icons";
 import {
   getEventoCumplidoLabel,
   getEventoCumplidoState,
@@ -9,6 +9,14 @@ import {
 import { useApi } from "@app/hooks/useApi";
 import { useAppSelector } from "@app/store/store";
 import { can } from "@app/utils/security";
+import type { LlamadaSeguimiento } from "../domain/types";
+import { ProtectedRecordingPlayer } from "@app/components/Asterisk/ProtectedRecordingPlayer";
+import {
+  formatCallDateTime,
+  formatCallDuration,
+  getCallDirectionLabel,
+  getCallStatusMeta,
+} from "@app/services/WebRtc/callDisplayHelpers";
 
 interface Props {
   showModal: boolean;
@@ -47,7 +55,9 @@ const ModalSeguimientoDetalle: React.FC<Props> = ({
 
   const permissions = useAppSelector((state) => state.security.permissions);
   const canDeleteAdjuntos = can(permissions, "seguimiento_adjuntos.delete");
+  const canListenRecordings = can(permissions, "historial_llamadas.listen");
   const [adjuntos, setAdjuntos] = React.useState<GestionAdjunto[]>([]);
+  const [activeRecordingCallId, setActiveRecordingCallId] = React.useState<number | null>(null);
   const { loading: loadingAdjuntos, request: requestAdjuntos } = useApi<GestionAdjunto[]>(
     "/api/v1",
     {
@@ -83,6 +93,16 @@ const ModalSeguimientoDetalle: React.FC<Props> = ({
   React.useEffect(() => {
     void loadAdjuntos();
   }, [loadAdjuntos]);
+
+  React.useEffect(() => {
+    if (!showModal) {
+      setActiveRecordingCallId(null);
+    }
+  }, [showModal, idGestion]);
+
+  const llamadas: LlamadaSeguimiento[] = Array.isArray(seguimientoActivo?.llamadas)
+    ? seguimientoActivo.llamadas
+    : [];
 
   const handleDeleteAdjunto = async (adjuntoId: number) => {
     if (!adjuntoId || !canDeleteAdjuntos) {
@@ -125,6 +145,107 @@ const ModalSeguimientoDetalle: React.FC<Props> = ({
                 <p className="mt-2" style={{ lineHeight: 1.5 }}>
                   {seguimientoActivo.detalle}
                 </p>
+              </Col>
+            </Row>
+
+            <Row className="mb-3">
+              <Col>
+                <strong>Llamadas:</strong>
+
+                <div
+                  style={{
+                    marginTop: 8,
+                    maxHeight: 240,
+                    overflowY: "auto",
+                    border: "1px solid #dee2e6",
+                    borderRadius: 4,
+                  }}
+                >
+                  <ListGroup variant="flush">
+                    {llamadas.length === 0 ? (
+                      <ListGroup.Item style={{ color: "#6c757d" }}>
+                        Sin llamadas asociadas
+                      </ListGroup.Item>
+                    ) : (
+                      llamadas.map((llamada) => {
+                        const statusMeta = getCallStatusMeta(llamada.status);
+                        const isPlayingThis = activeRecordingCallId === llamada.id;
+                        const showAsesor =
+                          llamada.asesorNombre &&
+                          String(llamada.asesorNombre).trim().toLowerCase() !==
+                            String(seguimientoActivo.usuario ?? "").trim().toLowerCase();
+
+                        return (
+                          <ListGroup.Item key={llamada.id || llamada.callSid} className="py-2">
+                            <div
+                              className="d-flex align-items-center justify-content-between flex-wrap"
+                              style={{ gap: 8 }}
+                            >
+                              <div>
+                                <div style={{ fontSize: 14 }}>
+                                  <strong>
+                                    {getCallDirectionLabel(llamada.direction)}
+                                    {llamada.toNumber ? ` · ${llamada.toNumber}` : ""}
+                                  </strong>
+                                  <span
+                                    className="ml-2"
+                                    style={{
+                                      color: statusMeta.color,
+                                      fontSize: 13,
+                                      fontWeight: 500,
+                                    }}
+                                  >
+                                    ({statusMeta.label})
+                                  </span>
+                                </div>
+                                <div className="text-muted" style={{ fontSize: 12 }}>
+                                  {formatCallDateTime(llamada.startedAt)} · Duración{" "}
+                                  {formatCallDuration(llamada.durationSec)}
+                                  {showAsesor ? ` · ${llamada.asesorNombre}` : ""}
+                                </div>
+                              </div>
+
+                              <div>
+                                {llamada.hasRecording && llamada.recordingSid ? (
+                                  canListenRecordings ? (
+                                    <Button
+                                      size="sm"
+                                      variant={isPlayingThis ? "secondary" : "outline-secondary"}
+                                      onClick={() =>
+                                        setActiveRecordingCallId(isPlayingThis ? null : llamada.id)
+                                      }
+                                    >
+                                      <FontAwesomeIcon icon={faVolumeUp} className="mr-1" />
+                                      {isPlayingThis ? "Ocultar" : "Escuchar"}
+                                    </Button>
+                                  ) : (
+                                    <span className="text-muted" style={{ fontSize: 12 }}>
+                                      <FontAwesomeIcon icon={faLock} className="mr-1" />
+                                      Sin permiso
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-muted" style={{ fontSize: 12 }}>
+                                    Sin grabación
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {isPlayingThis && llamada.recordingSid && canListenRecordings && (
+                              <div className="mt-2 pt-2 border-top">
+                                <ProtectedRecordingPlayer
+                                  recordingSid={llamada.recordingSid}
+                                  autoPlay
+                                />
+                              </div>
+                            )}
+                          </ListGroup.Item>
+                        );
+                      })
+                    )}
+                  </ListGroup>
+                </div>
               </Col>
             </Row>
 
