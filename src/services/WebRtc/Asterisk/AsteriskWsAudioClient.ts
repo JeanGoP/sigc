@@ -387,6 +387,7 @@ export class AsteriskWsAudioClient {
 
       case "error": {
         const errMsg = msg.message || "Error en puente de audio Asterisk.";
+        console.error("[AsteriskWsAudioClient] Error desde servidor:", errMsg);
         const err = new Error(errMsg);
         if (this.pendingRegisterReject) {
           this.pendingRegisterReject(err);
