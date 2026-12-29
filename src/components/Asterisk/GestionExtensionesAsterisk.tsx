@@ -17,6 +17,7 @@ import {
   faCheck,
   faEdit,
   faExclamationTriangle,
+  faFilter,
   faHeadset,
   faKey,
   faPhone,
@@ -33,11 +34,22 @@ import {
   useWebRtcService,
 } from "@app/services/WebRtc/webrtcService";
 
+type AssignmentFilter = "all" | "assigned" | "unassigned";
+type UserStatusFilter = "all" | "active" | "inactive";
+
+function isExtensionAssigned(item: AsteriskUserExtensionDto): boolean {
+  return item.isAssigned !== undefined
+    ? item.isAssigned
+    : Boolean(item.extension && item.extension !== "200");
+}
+
 export default function GestionExtensionesAsterisk() {
   const { listUserExtensions, assignUserExtension, unassignUserExtension } = useWebRtcService();
   const [extensions, setExtensions] = useState<AsteriskUserExtensionDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [assignmentFilter, setAssignmentFilter] = useState<AssignmentFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<UserStatusFilter>("all");
   const [selectedUser, setSelectedUser] = useState<AsteriskUserExtensionDto | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [newExtension, setNewExtension] = useState("");
@@ -64,24 +76,47 @@ export default function GestionExtensionesAsterisk() {
     fetchExtensions();
   }, [fetchExtensions]);
 
+  const hasActiveFilters =
+    searchTerm.trim().length > 0 ||
+    assignmentFilter !== "all" ||
+    statusFilter !== "all";
+
+  const handleClearFilters = () => {
+    setSearchTerm("");
+    setAssignmentFilter("all");
+    setStatusFilter("all");
+  };
+
   const filteredExtensions = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return extensions;
-    return extensions.filter(
-      (item) =>
-        item.username.toLowerCase().includes(term) ||
-        item.fullName.toLowerCase().includes(term) ||
-        item.extension.toLowerCase().includes(term)
-    );
-  }, [extensions, searchTerm]);
+    return extensions.filter((item) => {
+      if (term) {
+        const matchesText =
+          item.username.toLowerCase().includes(term) ||
+          (item.fullName || "").toLowerCase().includes(term) ||
+          (item.extension || "").toLowerCase().includes(term) ||
+          String(item.userId).includes(term);
+        if (!matchesText) return false;
+      }
+
+      if (assignmentFilter !== "all") {
+        const assigned = isExtensionAssigned(item);
+        if (assignmentFilter === "assigned" && !assigned) return false;
+        if (assignmentFilter === "unassigned" && assigned) return false;
+      }
+
+      if (statusFilter !== "all") {
+        if (statusFilter === "active" && !item.isActive) return false;
+        if (statusFilter === "inactive" && item.isActive) return false;
+      }
+
+      return true;
+    });
+  }, [extensions, searchTerm, assignmentFilter, statusFilter]);
 
   const stats = useMemo(() => {
     const total = extensions.length;
-    const assignedSpecific = extensions.filter((e) =>
-      e.isAssigned !== undefined
-        ? e.isAssigned
-        : Boolean(e.extension && e.extension !== "200")
-    ).length;
+    const assignedSpecific = extensions.filter((e) => isExtensionAssigned(e)).length;
     const unassigned = total - assignedSpecific;
     return { total, assignedSpecific, unassigned };
   }, [extensions]);
@@ -179,7 +214,16 @@ export default function GestionExtensionesAsterisk() {
       {/* Overview Cards */}
       <Row className="mb-3 g-2">
         <Col xs={12} sm={4}>
-          <Card className="shadow-sm border-0 bg-primary text-white h-100">
+          <Card
+            className="shadow-sm border-0 bg-primary text-white h-100"
+            role="button"
+            onClick={() => setAssignmentFilter("all")}
+            style={{
+              cursor: "pointer",
+              outline: assignmentFilter === "all" ? "2px solid rgba(255,255,255,0.85)" : "none",
+            }}
+            title="Mostrar todas las asignaciones"
+          >
             <Card.Body className="d-flex align-items-center justify-content-between p-3">
               <div>
                 <div className="small text-uppercase opacity-75 fw-bold">Total Asesores / Usuarios</div>
@@ -191,7 +235,18 @@ export default function GestionExtensionesAsterisk() {
         </Col>
 
         <Col xs={12} sm={4}>
-          <Card className="shadow-sm border-0 bg-success text-white h-100">
+          <Card
+            className="shadow-sm border-0 bg-success text-white h-100"
+            role="button"
+            onClick={() =>
+              setAssignmentFilter((prev) => (prev === "assigned" ? "all" : "assigned"))
+            }
+            style={{
+              cursor: "pointer",
+              outline: assignmentFilter === "assigned" ? "2px solid rgba(255,255,255,0.9)" : "none",
+            }}
+            title="Filtrar solo usuarios con extensión asignada"
+          >
             <Card.Body className="d-flex align-items-center justify-content-between p-3">
               <div>
                 <div className="small text-uppercase opacity-75 fw-bold">Extensiones Individuales</div>
@@ -203,7 +258,18 @@ export default function GestionExtensionesAsterisk() {
         </Col>
 
         <Col xs={12} sm={4}>
-          <Card className="shadow-sm border-0 bg-warning text-dark h-100">
+          <Card
+            className="shadow-sm border-0 bg-warning text-dark h-100"
+            role="button"
+            onClick={() =>
+              setAssignmentFilter((prev) => (prev === "unassigned" ? "all" : "unassigned"))
+            }
+            style={{
+              cursor: "pointer",
+              outline: assignmentFilter === "unassigned" ? "2px solid rgba(0,0,0,0.45)" : "none",
+            }}
+            title="Filtrar solo usuarios sin extensión asignada"
+          >
             <Card.Body className="d-flex align-items-center justify-content-between p-3">
               <div>
                 <div className="small text-uppercase opacity-75 fw-bold">Sin Extensión Asignada</div>
@@ -217,55 +283,115 @@ export default function GestionExtensionesAsterisk() {
 
       {/* Main Table Card */}
       <Card className="shadow-sm border-0">
-        <Card.Header className="bg-white py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom">
-          <div className="d-flex align-items-center gap-2">
-            <div
-              className="d-flex align-items-center justify-content-center bg-primary text-white rounded-circle"
-              style={{ width: "36px", height: "36px" }}
-            >
-              <FontAwesomeIcon icon={faHeadset} />
+        <Card.Header className="bg-white py-3 border-bottom">
+          <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+            <div className="d-flex align-items-center gap-2">
+              <div
+                className="d-flex align-items-center justify-content-center bg-primary text-white rounded-circle"
+                style={{ width: "36px", height: "36px" }}
+              >
+                <FontAwesomeIcon icon={faHeadset} />
+              </div>
+              <div>
+                <h6 className="mb-0 fw-bold text-dark">Directorio de Extensiones Asterisk</h6>
+                <small className="text-muted">
+                  Asigna a cada usuario la extensión SIP que operará en la PBX y en las colas de atención
+                </small>
+              </div>
             </div>
-            <div>
-              <h6 className="mb-0 fw-bold text-dark">Directorio de Extensiones Asterisk</h6>
-              <small className="text-muted">
-                Asigna a cada usuario la extensión SIP que operará en la PBX y en las colas de atención
-              </small>
+
+            <div className="d-flex align-items-center gap-2">
+              <Badge variant="light" className="border text-muted px-2 py-1">
+                Mostrando {filteredExtensions.length} de {extensions.length}
+              </Badge>
+              <Button
+                variant="outline-primary"
+                size="sm"
+                onClick={fetchExtensions}
+                disabled={loading}
+                title="Refrescar lista"
+              >
+                <FontAwesomeIcon icon={faSync} spin={loading} />
+              </Button>
             </div>
           </div>
 
-          <div className="d-flex align-items-center gap-2">
-            <InputGroup style={{ maxWidth: "260px" }}>
-              <InputGroup.Text className="bg-light border-end-0">
-                <FontAwesomeIcon icon={faSearch} className="text-muted" />
-              </InputGroup.Text>
+          {/* Filtros separados y acumulables */}
+          <Row className="g-2 align-items-end">
+            <Col xs={12} md={5}>
+              <Form.Label className="small text-muted fw-semibold mb-1">
+                <FontAwesomeIcon icon={faSearch} className="mr-1" />
+                Usuario / Nombre / Extensión
+              </Form.Label>
+              <InputGroup size="sm">
+                <Form.Control
+                  type="text"
+                  placeholder="Buscar por usuario, nombre, extensión o ID..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="bg-light"
+                />
+                {searchTerm && (
+                  <Button
+                    variant="outline-secondary"
+                    size="sm"
+                    onClick={() => setSearchTerm("")}
+                    title="Limpiar búsqueda"
+                  >
+                    <FontAwesomeIcon icon={faTimes} />
+                  </Button>
+                )}
+              </InputGroup>
+            </Col>
+
+            <Col xs={12} sm={6} md={3}>
+              <Form.Label className="small text-muted fw-semibold mb-1">
+                <FontAwesomeIcon icon={faFilter} className="mr-1" />
+                Asignación de extensión
+              </Form.Label>
               <Form.Control
-                type="text"
-                placeholder="Buscar por asesor o extensión..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="border-start-0 bg-light"
-              />
-              {searchTerm && (
-                <Button
-                  variant="outline-secondary"
-                  size="sm"
-                  onClick={() => setSearchTerm("")}
-                >
-                  <FontAwesomeIcon icon={faTimes} />
-                </Button>
-              )}
-            </InputGroup>
+                as="select"
+                size="sm"
+                value={assignmentFilter}
+                onChange={(e) => setAssignmentFilter(e.target.value as AssignmentFilter)}
+                className="bg-light"
+              >
+                <option value="all">Todas</option>
+                <option value="assigned">Asignadas</option>
+                <option value="unassigned">Sin asignar</option>
+              </Form.Control>
+            </Col>
 
-            <Button
-              variant="outline-primary"
-              size="sm"
-              onClick={fetchExtensions}
-              disabled={loading}
-              title="Refrescar lista"
-            >
-              <FontAwesomeIcon icon={faSync} spin={loading} />
-            </Button>
-          </div>
+            <Col xs={12} sm={6} md={2}>
+              <Form.Label className="small text-muted fw-semibold mb-1">
+                Estado del usuario
+              </Form.Label>
+              <Form.Control
+                as="select"
+                size="sm"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as UserStatusFilter)}
+                className="bg-light"
+              >
+                <option value="all">Todos</option>
+                <option value="active">Activos</option>
+                <option value="inactive">Inactivos</option>
+              </Form.Control>
+            </Col>
+
+            <Col xs={12} md={2} className="d-flex justify-content-md-end">
+              <Button
+                variant="outline-secondary"
+                size="sm"
+                className="w-100"
+                onClick={handleClearFilters}
+                disabled={!hasActiveFilters}
+              >
+                <FontAwesomeIcon icon={faTimes} className="mr-1" />
+                Limpiar filtros
+              </Button>
+            </Col>
+          </Row>
         </Card.Header>
 
         <Card.Body className="p-0">
@@ -277,7 +403,13 @@ export default function GestionExtensionesAsterisk() {
           ) : filteredExtensions.length === 0 ? (
             <div className="text-center py-5 text-muted">
               <FontAwesomeIcon icon={faSearch} size="2x" className="mb-2 opacity-50" />
-              <div>No se encontraron usuarios que coincidan con la búsqueda.</div>
+              <div className="mb-2">No se encontraron usuarios que coincidan con los filtros seleccionados.</div>
+              {hasActiveFilters && (
+                <Button variant="outline-primary" size="sm" onClick={handleClearFilters}>
+                  <FontAwesomeIcon icon={faTimes} className="mr-1" />
+                  Limpiar filtros
+                </Button>
+              )}
             </div>
           ) : (
             <div className="table-responsive">
