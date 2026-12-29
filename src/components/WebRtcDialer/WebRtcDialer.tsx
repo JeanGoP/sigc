@@ -6,6 +6,11 @@ import { Call, Device } from "@twilio/voice-sdk";
 import { AsteriskSipDevice, type AsteriskIncomingCall } from "@app/services/WebRtc/Asterisk/AsteriskSipDevice";
 import { resolveStoredAuthSession } from "@app/services/Auth/authStorage";
 import {
+  startRingbackTone,
+  stopRingbackTone,
+  unlockRingbackAudio,
+} from "@app/services/WebRtc/ringbackTone";
+import {
   AdvisorInternalState,
   WebRtcCallDto,
   useWebRtcService,
@@ -1324,6 +1329,7 @@ export default function WebRtcDialer({
       return;
     }
 
+    const pollIntervalMs = connectionStatus === "dialing" ? 900 : 2500;
     const interval = window.setInterval(async () => {
       try {
         const res = await getCallStatus(callIdentifier);
@@ -1347,16 +1353,25 @@ export default function WebRtcDialer({
               status: remoteCall.status,
               durationSec: remoteCall.durationSec,
             });
+          } else if (currentStatus === "ringing") {
+            setActiveCall((prev) =>
+              prev && prev.status !== "ringing"
+                ? { ...prev, status: "ringing" }
+                : prev
+            );
           } else if (currentStatus === "in-progress" || currentStatus === "answered") {
             if (connectionStatus !== "in_call") {
+              const connectedAt = remoteCall.startedAt ?? new Date().toISOString();
               setConnectionStatus("in_call");
               setActiveCall((prev) => ({
                 ...(prev ?? remoteCall),
                 status: "in-progress",
+                startedAt: connectedAt,
               }));
               notifyCallStatusChanged({
                 ...remoteCall,
                 status: "in-progress",
+                startedAt: connectedAt,
               });
               void syncPresenceAvailability("busy", remoteCall.callSid || null);
               void syncAdvisorInternalState(
@@ -1374,7 +1389,7 @@ export default function WebRtcDialer({
       } catch {
         // Silently ignore polling errors during call
       }
-    }, 2500);
+    }, pollIntervalMs);
 
     return () => window.clearInterval(interval);
   }, [
@@ -1389,6 +1404,33 @@ export default function WebRtcDialer({
     notifyCallStatusChanged,
     syncAdvisorInternalState,
     syncPresenceAvailability,
+    telephonyProvider,
+  ]);
+
+  // Tono de timbrado saliente (ringback) mientras el cliente aún no contesta en Asterisk
+  useEffect(() => {
+    const shouldPlayRingback =
+      telephonyProvider === "Asterisk" &&
+      !isCompanionTab &&
+      connectionStatus === "dialing" &&
+      Boolean(activeCall) &&
+      !isInboundCallDirection(activeCall?.direction) &&
+      !isEndedCallStatus(activeCall?.status);
+
+    if (shouldPlayRingback) {
+      unlockRingbackAudio();
+      startRingbackTone();
+    } else {
+      stopRingbackTone();
+    }
+
+    return () => {
+      stopRingbackTone();
+    };
+  }, [
+    activeCall,
+    connectionStatus,
+    isCompanionTab,
     telephonyProvider,
   ]);
 

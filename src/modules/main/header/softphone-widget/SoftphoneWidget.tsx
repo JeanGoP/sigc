@@ -128,6 +128,14 @@ export default function SoftphoneWidget() {
     [endedCallSummary, runtimeSnapshot]
   );
 
+  const isDialingOrRinging = runtimeSnapshot.connectionStatus === "dialing";
+  const activeCallRawStatus = (runtimeSnapshot.activeCall?.status || "").toLowerCase();
+  const livePhaseLabel = isDialingOrRinging
+    ? activeCallRawStatus === "ringing"
+      ? "Timbrando..."
+      : "Marcando..."
+    : "En llamada";
+
   const handleAdvisorStateChange = async (event: ChangeEvent<HTMLSelectElement>) => {
     const nextState = event.target.value as AdvisorInternalState;
     if (!AdvisorInternalStateOrder.includes(nextState)) {
@@ -211,13 +219,13 @@ export default function SoftphoneWidget() {
             style={{
               /* En móvil la tarjeta se compacta a ícono + cronómetro + controles:
                  con el nombre y el avatar (minWidth 250) desbordaba el header en 375px. */
-              minWidth: isMobile ? 0 : 250,
-              maxWidth: isMobile ? 150 : 320,
-              background: "#f8fafc",
-              borderColor: "rgba(0,0,0,0.12)",
+              minWidth: isMobile ? 0 : 260,
+              maxWidth: isMobile ? 165 : 340,
+              background: isDialingOrRinging ? "#eff6ff" : "#f0fdf4",
+              borderColor: isDialingOrRinging ? "#93c5fd" : "#86efac",
               height: 40,
             }}
-            title={callDisplayState.activeContactName}
+            title={`${livePhaseLabel} - ${callDisplayState.activeContactName}`}
           >
             {!isMobile && (
               <span
@@ -226,8 +234,8 @@ export default function SoftphoneWidget() {
                   height: 24,
                   minWidth: 24,
                   borderRadius: "50%",
-                  background: "#e5e7eb",
-                  color: "#4b5563",
+                  background: isDialingOrRinging ? "#dbeafe" : "#dcfce7",
+                  color: isDialingOrRinging ? "#1d4ed8" : "#15803d",
                   fontSize: 10,
                   fontWeight: 600,
                   display: "inline-flex",
@@ -245,7 +253,7 @@ export default function SoftphoneWidget() {
                 className="d-flex align-items-center flex-grow-1"
                 style={{
                   fontSize: "0.74rem",
-                  color: "#374151",
+                  color: isDialingOrRinging ? "#1d4ed8" : "#15803d",
                   fontWeight: 600,
                   minWidth: 0,
                   gap: 4,
@@ -253,9 +261,10 @@ export default function SoftphoneWidget() {
               >
                 <FontAwesomeIcon
                   icon={faPhone}
-                  style={{ fontSize: "0.7rem", color: "#16a34a" }}
+                  beat={isDialingOrRinging}
+                  style={{ fontSize: "0.7rem", color: isDialingOrRinging ? "#2563eb" : "#16a34a" }}
                 />
-                {callClockText}
+                {isDialingOrRinging ? livePhaseLabel : callClockText}
               </span>
             ) : (
               <div className="d-flex flex-column flex-grow-1" style={{ minWidth: 0 }}>
@@ -265,8 +274,26 @@ export default function SoftphoneWidget() {
                 >
                   {callDisplayState.activeContactName}
                 </span>
-                <span style={{ fontSize: "0.74rem", color: "#6b7280", lineHeight: 1.1 }}>
-                  {callClockText}
+                <span
+                  className="d-flex align-items-center"
+                  style={{
+                    fontSize: "0.72rem",
+                    color: isDialingOrRinging ? "#1d4ed8" : "#15803d",
+                    fontWeight: 600,
+                    lineHeight: 1.15,
+                    gap: 5,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: "50%",
+                      backgroundColor: isDialingOrRinging ? "#2563eb" : "#16a34a",
+                      display: "inline-block",
+                    }}
+                  />
+                  {isDialingOrRinging ? livePhaseLabel : `En llamada · ${callClockText}`}
                 </span>
               </div>
             )}

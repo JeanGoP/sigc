@@ -10,6 +10,7 @@ import {
   logWebRtcWarn,
   type WebRtcUiError,
 } from "@app/services/WebRtc/webrtcLogger";
+import { unlockRingbackAudio } from "@app/services/WebRtc/ringbackTone";
 import {
   createWebRtcDialIdempotencyKey,
   mapCallStatusToConnectionStatus,
@@ -675,6 +676,7 @@ export function useWebRtcCallControls({
       }
 
       if (isAsterisk && activeDevice && typeof activeDevice.prepareOutboundAutoAnswer === "function") {
+        unlockRingbackAudio();
         activeDevice.prepareOutboundAutoAnswer(normalizedTo);
       }
 
