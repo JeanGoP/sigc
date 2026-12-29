@@ -171,6 +171,8 @@ export class AsteriskWsAudioClient {
 
   // Audio pipeline
   private audioCtx: AudioContext | null = null;
+  private preUnlockedAudioCtx: AudioContext | null = null;
+  private startingAudioPromise: Promise<void> | null = null;
   private micStream: MediaStream | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
@@ -562,6 +564,20 @@ export class AsteriskWsAudioClient {
     }
   }
 
+  private preUnlockAudioContextFromUserGesture(): void {
+    if (typeof window === "undefined") return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      if (!this.preUnlockedAudioCtx || this.preUnlockedAudioCtx.state === "closed") {
+        this.preUnlockedAudioCtx = new AudioCtx();
+      }
+      if (this.preUnlockedAudioCtx.state === "suspended") {
+        void this.preUnlockedAudioCtx.resume().catch(() => {});
+      }
+    } catch {}
+  }
+
   private async startAudioPipeline(): Promise<void> {
     if (this.workletNode && this.audioCtx && this.micStream) {
       if (this.audioCtx.state === "suspended") {
@@ -570,6 +586,19 @@ export class AsteriskWsAudioClient {
       return;
     }
 
+    if (this.startingAudioPromise) {
+      return await this.startingAudioPromise;
+    }
+
+    this.startingAudioPromise = this.startAudioPipelineInternal();
+    try {
+      await this.startingAudioPromise;
+    } finally {
+      this.startingAudioPromise = null;
+    }
+  }
+
+  private async startAudioPipelineInternal(): Promise<void> {
     if (typeof window === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       throw new Error(
         "El navegador bloqueó el micrófono (contexto HTTP no seguro). Abre SIGC por HTTPS o localhost."
@@ -577,7 +606,14 @@ export class AsteriskWsAudioClient {
     }
 
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    const ctx = new AudioCtx();
+    let ctx: AudioContext;
+    if (this.preUnlockedAudioCtx && this.preUnlockedAudioCtx.state !== "closed") {
+      ctx = this.preUnlockedAudioCtx;
+      this.preUnlockedAudioCtx = null;
+    } else {
+      ctx = new AudioCtx();
+    }
+
     if (ctx.state === "suspended") {
       await ctx.resume();
     }
@@ -660,6 +696,8 @@ export class AsteriskWsAudioClient {
   }
 
   public prepareOutboundAutoAnswer(expectedDestination: string, windowMs = 15000): void {
+    // Desbloquear AudioContext dentro del clic del botón "Llamar" para evitar silencio en la primera llamada
+    this.preUnlockAudioContextFromUserGesture();
     const cleanDigits = normalizePhoneDigits(expectedDestination);
     this.pendingAutoAnswer = {
       expectedCallerDigits: cleanDigits,
