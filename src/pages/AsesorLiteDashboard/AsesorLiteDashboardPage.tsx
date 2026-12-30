@@ -307,7 +307,7 @@ function buildAgeRows(cartera: AnyRow[], recaudos: AnyRow[]): AgeRow[] {
     const pct = saldo / safeTotalSaldo;
     const recaudado = recaudoByAge.get(config.key) ?? 0;
     const meta = saldoAnterior;
-    const falta = Math.max(0, saldo - saldoAnterior);
+    const falta = saldo - saldoAnterior;
     const avancePct = saldo > 0 ? clampPct(meta / saldo) : meta <= 0 ? 1 : 0;
     return {
       key: config.key,
@@ -748,7 +748,12 @@ export function AsesorLiteDashboardPage() {
   const metaSubtitle = meta > 0 ? "objetivo del mes" : "sin referencia disponible";
   const recaudadoSubtitle =
     meta > 0 ? `${kpiAvancePct >= 1 ? "▲" : "•"} ${formatPercent(kpiAvancePct)} de la meta` : "sin base comparativa";
-  const faltanteSubtitle = meta > 0 ? `${formatPercent(meta > 0 ? faltante / meta : 0)} restante` : "sin faltante calculable";
+  const faltanteSubtitle =
+    meta > 0
+      ? faltante <= 0
+        ? "meta superada"
+        : `${formatPercent(faltante / meta)} restante`
+      : "sin faltante calculable";
   const contactoHoyPct = channelSummary.todayTotal > 0 ? channelSummary.effectiveToday / channelSummary.todayTotal : 0;
   const contactoMesPct = channelSummary.monthTotal > 0 ? channelSummary.effectiveMonth / channelSummary.monthTotal : 0;
 
@@ -871,8 +876,8 @@ export function AsesorLiteDashboardPage() {
           </div>
           <div className="asesor-mockup-kpi asesor-mockup-kpi--falt">
             <div className="t">Faltante para la meta</div>
-            <div className="v r">{formatSignedMoney(faltante)}</div>
-            <div className="n r">{faltanteSubtitle}</div>
+            <div className={`v ${faltante <= 0 ? "g" : "r"}`}>{formatSignedMoney(faltante)}</div>
+            <div className={`n ${faltante <= 0 ? "g" : "r"}`}>{faltanteSubtitle}</div>
           </div>
           <div className="asesor-mockup-kpi">
             <div className="t">Recaudo diario requerido</div>
@@ -950,7 +955,7 @@ export function AsesorLiteDashboardPage() {
           </div>
           <div className="asesor-mockup-legend">
             <span>Recaudado: <b className="g">{fmtCOP(recaudado)}</b></span>
-            <span>Faltante: <b className="r">{formatSignedMoney(faltante)} ({formatPercent(meta > 0 ? faltante / meta : 0)})</b></span>
+            <span>Faltante: <b className={faltante <= 0 ? "g" : "r"}>{formatSignedMoney(faltante)} ({faltante <= 0 ? "Meta superada" : formatPercent(meta > 0 ? faltante / meta : 0)})</b></span>
             <span>Meta: <b className="t">{fmtCOP(meta)} (100%)</b></span>
           </div>
           <div className="asesor-mockup-mini">
